@@ -1,0 +1,5 @@
+playwright==1.65.2
+pytest==9.2.0
+PyYAML==6.0.4
+beautifulsoup4==4.15.0
+lxml==6.2.1

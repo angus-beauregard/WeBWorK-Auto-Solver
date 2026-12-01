@@ -1,0 +1,17 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    secrets: [webwork_creds]
+    environment:
+      TZ: America/Montreal
+secrets:
+  webwork_creds:
+    file: ./secrets/webwork_creds

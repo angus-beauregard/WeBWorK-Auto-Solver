@@ -1,0 +1,18 @@
+base_url: https://gauss.vaniercollege.qc.ca/webwork2/NYBpc
+timezone: America/Montreal
+data_dir: data
+logs_dir: logs
+schedule:
+  nightly_time: "22:00"
+  poll_hours: 2
+  heartbeat_time: "22:00"
+login:
+  max_failures: 3
+  backoff_base_seconds: 60
+caps:
+  monthly_usd: 5.0
+  per_assignment_usd: 1.0
+  per_question_usd: 0.15
+models:
+  cheap: claude-haiku-5-5
+  strong: claude-sonnet-5-5

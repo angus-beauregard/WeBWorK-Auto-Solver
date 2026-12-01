@@ -1,0 +1,75 @@
+from __future__ import annotations
+import logging
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from . import auth
+from .config import Config
+from .db import DB
+from .navigation import Navigator
+from .stop import is_stopped
+
+log = logging.getLogger(__name__)
+
+
+def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: bool = False) -> dict:
+    """One detection pass: login, list, diff, record question state. M1 never solves/submits."""
+    if is_stopped(cfg):
+        log.warning("STOP/LOGIN_BLOCKED present; cycle skipped")
+        return {"skipped": True}
+    sets = nav.list_assignments()
+    new = db.sync_assignments(sets)
+    summary = {"sets": len(sets), "new": [], "problems": 0}
+    for a in new:
+        probs = nav.open_assignment(a["url"])
+        for p in probs:
+            detail = nav.read_problem(p["url"])
+            types = sorted({f["type"] for f in detail["fields"]})
+            db.upsert_question(a["url"], {**p, "attempts_used": detail["attempts_used"],
+                               "attempts_remaining": detail["attempts_remaining"], "score_pct": detail["score_pct"]},
+                               ",".join(types))
+        summary["problems"] += len(probs)
+        notifier.send("assignment_started", f"{a['name']}: {len(probs)} questions, due {a['due_raw'] or 'unknown'}")
+        db.mark_announced(a["url"])
+        summary["new"].append(a["name"])
+    if heartbeat:
+        notifier.send("heartbeat", f"alive; {len(sets)} sets seen, {summary['problems']} new questions")
+    db.set_meta("last_cycle", datetime.now().isoformat())
+    return summary
+
+
+def next_run(now: datetime, cfg: Config) -> datetime:
+    """Earlier of: next nightly time, next poll tick (every poll_hours from midnight)."""
+    tz = ZoneInfo(cfg.timezone)
+    now = now.astimezone(tz)
+    h, m = map(int, cfg.nightly_time.split(":"))
+    nightly = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if nightly <= now:
+        nightly += timedelta(days=1)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    k = int((now - midnight).total_seconds() // (cfg.poll_hours * 3600)) + 1
+    poll = midnight + timedelta(hours=k * cfg.poll_hours)
+    return min(nightly, poll)
+
+
+def is_heartbeat_time(t: datetime, cfg: Config) -> bool:
+    h, m = map(int, cfg.heartbeat_time.split(":"))
+    t = t.astimezone(ZoneInfo(cfg.timezone))
+    return (t.hour, t.minute) == (h, m)
+
+
+def daemon(cfg, nav, db, notifier, solver, sleep=time.sleep) -> None:
+    tz = ZoneInfo(cfg.timezone)
+    while not is_stopped(cfg):
+        t = next_run(datetime.now(tz), cfg)
+        sleep(max(0, (t - datetime.now(tz)).total_seconds()))
+        try:
+            run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
+        except auth.LoginBlocked as e:
+            notifier.send("help_needed", f"login blocked: {e}")
+            break
+        except auth.LoginBackoff as e:
+            notifier.send("help_needed", f"login failed; backing off: {e}")
+        except Exception as e:  # layout change etc.: pause + notify rather than retry endlessly
+            notifier.send("help_needed", f"cycle error: {type(e).__name__}: {e}")
+            cfg.stop_file.write_text("auto-paused after error; delete to resume\n")
