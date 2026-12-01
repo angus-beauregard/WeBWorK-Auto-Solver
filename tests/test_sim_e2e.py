@@ -23,7 +23,7 @@ def test_cycle_preview_and_relogin(env):
         nav = Navigator(sess)
         db, n = DB(cfg.db_path), ConsoleFileNotifier(cfg.logs_dir)
         r = run_cycle(cfg, nav, db, n, None, heartbeat=True)
-        assert r["new"] == ["Derivatives_1"] and r["problems"] == 3
+        assert r["new"] == ["Derivatives 1"] and r["problems"] == 3
         qs = db.questions(f"{SIM_BASE}/Derivatives_1/")
         assert [q["attempts_remaining"] for q in qs] == [None, 0, 2]
         assert run_cycle(cfg, nav, db, n, None)["new"] == []

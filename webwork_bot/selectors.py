@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 # --- selectors -------------------------------------------------------------
 LOGIN_USER = 'input[name="user"]'
 LOGIN_PASS = 'input[name="passwd"]'
-LOGIN_BTN = 'input[name="login"]'
+LOGIN_BTN = 'form#login_form input[type="submit"]'
 PREVIEW_BTN = 'input[name="previewAnswers"]'
 PROBLEM_FORM = "#problemMainForm"
 ANSWER_NAME_RE = re.compile(r"^(AnSwEr\d+|MuLtIaNsWeR\d+)", re.I)
@@ -44,30 +44,33 @@ def parse_due(text: str) -> str | None:
 
 
 def classify_status(text: str) -> str:
-    t = text.lower()
-    if "will open" in t:
-        return "upcoming"
-    if "closed" in t:
+    t = text.strip().lower()
+    if t.startswith("closed") or "was due" in t:
         return "closed"
-    if "open" in t or "due" in t:
+    if t.startswith("open") or "now open" in t:
         return "open"
+    if "will open" in t or t.startswith("opens"):
+        return "upcoming"
     return "unknown"
 
 
 def parse_sets(html: str, page_url: str) -> list[dict]:
     out = []
     for tr in soup(html).select("tr"):
-        a = tr.select_one("a[href]")
-        if not a or "logout" in a["href"].lower():
+        a = tr.select_one("a.set-id-tooltip") or tr.select_one("a[href]")
+        tds = tr.select("td")
+        if not a or len(tds) < 2 or "logout" in a["href"].lower() or "hardcopy" in a["href"].lower():
             continue
-        status_text = tr.select("td")[-1].get_text(" ", strip=True) if tr.select("td") else ""
+        status_text = tds[1].get_text(" ", strip=True)
+        m = DUE_RE.search(status_text)
         out.append({
             "name": a.get_text(strip=True),
             "url": urljoin(page_url, a["href"]).split("?")[0],
             "status": classify_status(status_text),
             "status_text": status_text,
-            "due_raw": (DUE_RE.search(status_text).group(0) if DUE_RE.search(status_text) else None),
+            "due_raw": m.group(0) if m else None,
             "due_iso": parse_due(status_text),
+            "answers_available": "answers" in status_text.lower() and "available" in status_text.lower(),
         })
     return out
 
@@ -114,6 +117,44 @@ def guess_type(text: str, field_kind: str) -> str:
     return "text"
 
 
+def mathml_to_text(el) -> str:
+    """Linearise MathML (from MathJax assistive layer) into plain text like (a)/(b), x^(2), sqrt(x)."""
+    from bs4 import NavigableString
+    if isinstance(el, NavigableString):
+        return str(el)
+    n = el.name
+    kids = [c for c in el.children if getattr(c, "name", None) or str(c).strip()]
+    t = [mathml_to_text(c) for c in kids]
+    if n in ("mspace", "mstyle") and not t:
+        return ""
+    if n == "mfrac" and len(t) == 2:
+        return f"({t[0]})/({t[1]})"
+    if n == "msup" and len(t) == 2:
+        return f"{t[0]}^({t[1]})"
+    if n == "msub" and len(t) == 2:
+        return f"{t[0]}_({t[1]})"
+    if n == "msubsup" and len(t) == 3:
+        return f"{t[0]}_({t[1]})^({t[2]})"
+    if n == "msqrt":
+        return f"sqrt({''.join(t)})"
+    if n == "mroot" and len(t) == 2:
+        return f"root({t[1]}, {t[0]})"
+    if n == "mo":
+        return f" {''.join(t)} " if ''.join(t).strip() in "=+−-<>≤≥≠±" and ''.join(t).strip() else "".join(t)
+    return "".join(t)
+
+
+def problem_text(body) -> str:
+    import copy
+    b = copy.copy(body)
+    for c in b.select("mjx-container"):
+        mm = c.select_one("math")
+        c.replace_with(" " + (mathml_to_text(mm).replace("−", "-") if mm else "") + " ")
+    for x in b.select("script, style, svg, input, select, textarea"):
+        x.decompose()
+    return re.sub(r"\s+", " ", b.get_text(" ", strip=True)).strip()
+
+
 def parse_problem(html: str) -> dict:
     s = soup(html)
     page = s.get_text(" ", strip=True)
@@ -127,6 +168,7 @@ def parse_problem(html: str) -> dict:
     else:
         remaining = None
     m = re.search(r"recorded score is\s+(\d+)\s*%", page)
+    closed = "set is closed" in page.lower()
     score = int(m.group(1)) if m else 0
 
     body = s.select_one("#problem_body, .problem-content") or s
@@ -156,31 +198,57 @@ def parse_problem(html: str) -> dict:
         f["type"] = t
     return {
         "attempts_used": used, "attempts_remaining": remaining, "score_pct": score,
-        "question_text": body.get_text(" ", strip=True),
+        "question_text": problem_text(body),
         "fields": list(fields.values()),
         "has_preview": s.select_one(PREVIEW_BTN) is not None,
+        "set_closed": closed,
+        "previous_answers": {f["name"]: f.get("value", "") for f in fields.values() if f.get("value")},
     }
 
 
 def parse_attempt_results(html: str) -> list[dict]:
-    """Transposed WW table: first column = row label, one column per answer."""
+    """Real layout (verified): header row of <th> (Entered, Answer Preview[, Result, Messages]),
+    one data row per answer. Also accepts the transposed layout (label in first column)."""
     s = soup(html)
     table = s.select_one("table.attemptResults")
     if not table:
         return []
-    rows = {}
+    rows = table.select("tr")
+    if not rows:
+        return []
+
+    def cell_text(c):
+        if c.select_one("math"):
+            return mathml_to_text(c.select_one("math"))
+        return c.get_text(" ", strip=True)
+
+    def norm(label):
+        l = label.lower()
+        return {"answer preview": "preview", "messages": "message", "message": "message"}.get(l, l)
+
+    first = rows[0].select("th, td")
+    if first and all(c.name == "th" for c in first) and len(rows) > 1:
+        heads = [norm(c.get_text(" ", strip=True)) for c in first]
+        out = []
+        for n, tr in enumerate(rows[1:], 1):
+            cells = tr.select("td")
+            if not cells:
+                continue
+            d = {"index": n, "entered": "", "preview": "", "result": "", "message": ""}
+            for h, c in zip(heads, cells):
+                d[h] = cell_text(c)
+            out.append(d)
+        return out
+    data = {}
     ncols = 0
-    for tr in table.select("tr"):
-        cells = [c.get_text(" ", strip=True) for c in tr.select("th, td")]
-        if not cells:
-            continue
-        label = cells[0].lower()
-        if label:
-            rows[label] = cells[1:]
+    for tr in rows:
+        cells = tr.select("th, td")
+        if cells:
+            data[norm(cells[0].get_text(" ", strip=True))] = [cell_text(c) for c in cells[1:]]
             ncols = max(ncols, len(cells) - 1)
-    res = []
+    out = []
     for i in range(ncols):
-        g = lambda k: (rows.get(k) or [""] * ncols)[i] if i < len(rows.get(k) or []) else ""
-        res.append({"index": i + 1, "entered": g("entered"), "preview": g("answer preview"),
-                    "result": g("result"), "message": g("messages")})
-    return res
+        g = lambda k: data.get(k, [])[i] if i < len(data.get(k, [])) else ""
+        out.append({"index": i + 1, "entered": g("entered"), "preview": g("preview"),
+                    "result": g("result"), "message": g("message")})
+    return out

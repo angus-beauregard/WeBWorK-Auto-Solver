@@ -35,7 +35,9 @@ class Navigator:
             elif page.evaluate("(s)=>document.querySelector(s).tagName", sel) == "SELECT":
                 page.select_option(sel, val)
             else:
-                page.fill(sel, val)
+                # MathQuill hides the real <input>; set value directly and fire events
+                page.evaluate("""([s, v]) => { const e = document.querySelector(s); e.value = v;
+                    e.dispatchEvent(new Event('input', {bubbles:true})); e.dispatchEvent(new Event('change', {bubbles:true})); }""", [sel, val])
         page.click(S.PREVIEW_BTN)
         page.wait_for_load_state()
         return S.parse_attempt_results(page.content())
