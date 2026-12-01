@@ -1,0 +1,7 @@
+secrets/
+*.db
+logs/
+data/
+.venv/
+__pycache__/
+.env
