@@ -6,6 +6,7 @@ mkdir -p secrets data logs
 printf 'WeBWorK username: '; read -r U
 printf 'WeBWorK password: '; stty -echo; read -r P; stty echo; echo
 printf '%s\n%s\n' "$U" "$P" > secrets/webwork_creds
-chmod 600 secrets/webwork_creds; chmod 700 secrets
+for f in telegram_token telegram_chat_id anthropic_key; do [ -f secrets/$f ] || : > secrets/$f; done  # empty = feature off
+chmod 600 secrets/*; chmod 700 secrets
 # container user "bot" must read the secret; adjust if needed:
 echo "Done. Next: ./.venv/bin/python -m webwork_bot --live-readonly  (or: docker compose up -d --build)"

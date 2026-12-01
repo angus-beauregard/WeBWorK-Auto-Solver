@@ -44,5 +44,12 @@ Attempts exhausted; API monthly cap or per-assignment token limit hit; low confi
 ## Models / budget
 Defined in QUESTIONS.md answers -> config.yaml (model ids, monthly cap, per-assignment token cap).
 
-## Current build status
-Telegram (M2) and model API (M3) not available yet. Use Console/File notifier and Fake solver. Navigation tools (login, list, parse, preview) are built first and must be fully usable without them.
+## Current build status (2026-12-01)
+Built and tested (20 tests, `--simulate`, plus live read-only against the real site):
+login/session reuse/backoff, set + problem parsing (MathQuill + MathJax aware), Preview (free), `--calibrate`
+(read-only, closed sets only -> data/ANSWER_FORMATS.md + format_notes), Telegram notifier + allowlist + /stop /resume /status
+(activates only when secrets/telegram_token + telegram_chat_id exist), Anthropic solver (stdlib HTTP; only when secrets/anthropic_key exists),
+assignment loop (3 angles, spend caps, low-attempt confidence guard, preview before submit).
+Submission lives ONLY in `submit.py` and is OFF unless env `WEBWORK_ALLOW_SUBMIT=1`; default is dry-run ("would submit ...").
+Real-site facts: attempts are often unlimited; inputs are MathQuill (set hidden input value directly); closed sets show accepted answers.
+Never verified live (needs your go-ahead): the submit result page layout (score is re-read from the problem page, which is verified).

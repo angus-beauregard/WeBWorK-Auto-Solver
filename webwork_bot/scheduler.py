@@ -67,7 +67,15 @@ def daemon(cfg, nav, db, notifier, solver, sleep=time.sleep) -> None:
     tz = ZoneInfo(cfg.timezone)
     while not is_stopped(cfg):
         t = next_run(datetime.now(tz), cfg)
-        sleep(max(0, (t - datetime.now(tz)).total_seconds()))
+        while not is_stopped(cfg):
+            left = (t - datetime.now(tz)).total_seconds()
+            if left <= 0:
+                break
+            if hasattr(notifier, "poll_commands"):
+                notifier.poll_commands()  # /stop, /resume, /status
+            sleep(min(left, 30))
+        if is_stopped(cfg):
+            break
         try:
             run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
         except auth.LoginBlocked as e:

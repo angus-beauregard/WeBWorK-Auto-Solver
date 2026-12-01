@@ -14,8 +14,13 @@
 - "Training" idea (assumption, adopted): learn answer formats from PAST assignments READ-ONLY: scrape question text, answer-format hints, Preview rendering, and the revealed correct answers (if WeBWorK shows them after due date). Build a persistent `format_notes` table (how to enter fractions, sqrt, intervals, units, MC letters). NO submissions on closed assignments. Done as a one-off "calibration" command, `--calibrate`.
 
 ## Open
-- Does Vanier WeBWorK reveal correct answers after due date? (bot checks at calibration; if not, calibration uses only Preview + hints.)
+- ANSWERED: closed sets show your accepted answers in the inputs (used by --calibrate). 10 formats learned.
 - Telegram chat ID: user supplies at install (can message bot, install.sh captures it).
 
 ## Update
 - Telegram deferred to M2; API key supplied later (M3). Build navigation/detection first.
+
+## Remaining for you (no code needed)
+- Put telegram_token + telegram_chat_id in secrets/ when ready (empty files = Telegram off).
+- Put anthropic_key in secrets/ (empty = no solving; bot only detects).
+- Set WEBWORK_ALLOW_SUBMIT=1 in docker-compose.yml to let it submit. Until then it dry-runs and only Previews.
