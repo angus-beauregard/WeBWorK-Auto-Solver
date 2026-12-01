@@ -73,3 +73,11 @@ class DB:
     def set_meta(self, key, value) -> None:
         self.c.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
         self.c.commit()
+
+
+    def set_note(self, key: str, note: str) -> None:
+        self.c.execute("INSERT OR REPLACE INTO format_notes(key,note,updated) VALUES(?,?,?)", (key, note, now()))
+        self.c.commit()
+
+    def notes(self) -> dict:
+        return {r[0]: r[1] for r in self.c.execute("SELECT key,note FROM format_notes ORDER BY key")}

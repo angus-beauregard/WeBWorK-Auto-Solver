@@ -19,6 +19,7 @@ def main(argv=None) -> int:
     ap.add_argument("--once", action="store_true", help="single detection cycle then exit")
     ap.add_argument("--daemon", action="store_true")
     ap.add_argument("--live-readonly", action="store_true", help="login, list, parse one assignment; writes verify.log")
+    ap.add_argument("--calibrate", action="store_true", help="read-only crawl of closed sets to learn answer formats")
     ap.add_argument("--config")
     ap.add_argument("--data-dir")
     a = ap.parse_args(argv)
@@ -43,7 +44,10 @@ def main(argv=None) -> int:
         sess = auth.WebworkSession(cfg, pw, creds=creds, route_handler=handler)
         try:
             nav = Navigator(sess)
-            if a.daemon:
+            if a.calibrate:
+                from .calibrate import calibrate
+                print(calibrate(nav, db, cfg.data_dir))
+            elif a.daemon:
                 daemon(cfg, nav, db, notifier, solver)
             else:
                 log.info("cycle result: %s", run_cycle(cfg, nav, db, notifier, solver, heartbeat=True))
