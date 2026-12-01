@@ -32,6 +32,11 @@ def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: 
         notifier.send("assignment_started", f"{a['name']}: {len(probs)} questions, due {a['due_raw'] or 'unknown'}")
         db.mark_announced(a["url"])
         summary["new"].append(a["name"])
+    from .solver import NoOpSolver
+    if solver is not None and not isinstance(solver, NoOpSolver):
+        from .assignment import solve_assignment
+        for a in [x for x in sets if x["status"] == "open"]:
+            summary.setdefault("solved", {})[a["name"]] = solve_assignment(cfg, nav, db, solver, notifier, a)
     if heartbeat:
         notifier.send("heartbeat", f"alive; {len(sets)} sets seen, {summary['problems']} new questions")
     db.set_meta("last_cycle", datetime.now().isoformat())

@@ -21,7 +21,10 @@ def _read(name: str) -> str:
 
 
 class FakeSite:
-    def __init__(self):
+    def __init__(self, allow_submit: bool = False):
+        self.allow_submit = allow_submit
+        self.state: dict[str, list] = {}
+        self.submits = 0
         self.tokens: set[str] = set()
         self.logins = 0
         self.violations: list[str] = []
@@ -40,7 +43,8 @@ class FakeSite:
         base = urlparse(SIM_BASE).path
         body = req.post_data or ""
         headers = {"content-type": "text/html"}
-        if "submitAnswers" in body or "checkAnswers" in body:
+        is_submit = "submitAnswers" in body
+        if "checkAnswers" in body or (is_submit and not self.allow_submit):
             self.violations.append(body[:80])
             return route.fulfill(status=403, body="forbidden", headers=headers)
         rel = path[len(base):].strip("/") if path.startswith(base) else None
@@ -63,7 +67,14 @@ class FakeSite:
         if len(parts) == 1:
             return route.fulfill(status=200, body=_read("set_open.html"), headers=headers)
         n = parts[1]
-        used, rem, score = PROBLEMS.get(n, PROBLEMS["1"])
+        used, rem, score = self.state.get(n) or PROBLEMS.get(n, PROBLEMS["1"])
+        if req.method == "POST" and is_submit:
+            self.submits += 1
+            ok = parse_qs(body).get("AnSwEr0001", [""])[0] == "12"
+            used += 1
+            score = 100 if ok else score
+            rem = "You have unlimited attempts remaining." if "unlimited" in rem else rem
+            self.state[n] = (used, rem, score)
         html = (_read("problem.html").replace("<!--USED-->", str(used)).replace("<!--REMAINING-->", rem)
                 .replace("<!--SCORE-->", str(score)).replace("<!--A-->", "").replace("<!--V1-->", "").replace("<!--V2-->", ""))
         if req.method == "POST" and "previewAnswers" in body:

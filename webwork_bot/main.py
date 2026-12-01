@@ -7,10 +7,10 @@ from . import auth
 from .config import load_config
 from .db import DB
 from .navigation import Navigator
-from .notify import ConsoleFileNotifier
+from .telegram import make_notifier
 from .redact import setup_logging
 from .scheduler import daemon, run_cycle
-from .solver import NoOpSolver
+from .solver import make_solver
 
 
 def main(argv=None) -> int:
@@ -32,7 +32,8 @@ def main(argv=None) -> int:
     cfg = load_config(a.config, **ov)
     setup_logging(cfg.logs_dir)
     log = logging.getLogger("main")
-    notifier, solver, db = ConsoleFileNotifier(cfg.logs_dir), NoOpSolver(), DB(cfg.db_path)
+    db = DB(cfg.db_path)
+    notifier, solver = make_notifier(cfg), make_solver(cfg, db)
     with sync_playwright() as pw:
         handler = creds = None
         if a.simulate:

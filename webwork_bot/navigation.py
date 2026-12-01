@@ -23,9 +23,8 @@ class Navigator:
     def past_assignments(self) -> list[dict]:
         return [a for a in self.list_assignments() if a["status"] == "closed"]
 
-    def preview(self, url: str, answers: dict[str, str]) -> list[dict]:
-        """Fill text fields, click Preview, return parsed rendering. Never uses attempts."""
-        self.s.goto(url)
+    def fill(self, answers: dict[str, str]) -> None:
+        """Fill fields on the CURRENT page (MathQuill-safe)."""
         page = self.s.page
         for name, val in answers.items():
             sel = f'[name="{name}"]'
@@ -38,6 +37,12 @@ class Navigator:
                 # MathQuill hides the real <input>; set value directly and fire events
                 page.evaluate("""([s, v]) => { const e = document.querySelector(s); e.value = v;
                     e.dispatchEvent(new Event('input', {bubbles:true})); e.dispatchEvent(new Event('change', {bubbles:true})); }""", [sel, val])
+
+    def preview(self, url: str, answers: dict[str, str]) -> list[dict]:
+        """Fill text fields, click Preview, return parsed rendering. Never uses attempts."""
+        self.s.goto(url)
+        self.fill(answers)
+        page = self.s.page
         page.click(S.PREVIEW_BTN)
         page.wait_for_load_state()
         return S.parse_attempt_results(page.content())
