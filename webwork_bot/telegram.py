@@ -33,7 +33,7 @@ class TelegramNotifier:
             return False
 
     def poll_commands(self, db=None) -> list[str]:
-        """Handle /stop, /resume, /status from the allowlisted chat only. Returns handled commands."""
+        """Handle /stop, /resume, /status, /scan, /fast from the allowlisted chat only. Returns handled commands."""
         handled = []
         if db is not None:
             self.offset = int(db.get_meta("telegram_offset", self.offset))
@@ -61,8 +61,8 @@ class TelegramNotifier:
             elif cmd == "/status":
                 from .stop import is_stopped
                 self.send("status", "paused" if is_stopped(self.cfg) else "running")
-            elif cmd == "/scan":
-                pass
+            elif cmd in ("/scan", "/fast"):
+                pass  # the daemon starts the run and acknowledges it
             else:
                 continue
             handled.append(cmd)

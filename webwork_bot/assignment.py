@@ -84,7 +84,15 @@ def solve_assignment(cfg, nav, db, solver, notifier, a: dict) -> dict:
         out[r] += 1
         if r == "cap":
             break
-    if not auto_enabled():
+    if auto_enabled():
+        mark = f"complete:{a['url']}"
+        if out["done"] and not out["skipped"] and not out["cap"]:
+            if not db.get_meta(mark) and notifier.send(
+                    "assignment_complete", f"{a['name']}: all {out['done']} questions at 100%.") is not False:
+                db.set_meta(mark, "1")
+        else:
+            db.set_meta(mark, "")
+    else:
         notifier.send("assignment_complete" if not out["skipped"] and not out["cap"] else "assignment_partial",
                       f"{a['name']}: {out}, spent ${spent['usd']:.3f}")
     return out

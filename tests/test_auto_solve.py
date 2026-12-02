@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from webwork_bot import auto_solve
+from conftest import REAL_PACE
 from webwork_bot.assignment import solve_question
 from webwork_bot.config import load_config
 from webwork_bot.db import DB
@@ -62,3 +63,36 @@ def test_constant_rejected_by_preview_is_dropped_before_submit(tmp_path, monkeyp
     notifier = SimpleNamespace(send=lambda *a: None)
     solve_question(cfg, nav, db, solver, notifier, "https://example.test/Set/", q, {})
     assert submitted == [{"AnSwEr0001": "x^2/2"}]
+
+
+def test_pacing_waits_then_fast_mode_skips_it(tmp_path, monkeypatch):
+    cfg = load_config(data_dir=tmp_path / "data", logs_dir=tmp_path / "logs")
+    cfg.pacing_min = cfg.pacing_max = 30
+    slept = []
+    monkeypatch.setattr(auto_solve, "_sleep", lambda s: (slept.append(s), cfg.data_dir.joinpath("x").touch())[0] and None)
+    calls = []
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(auto_solve.time, "monotonic", lambda: next(clock))
+    REAL_PACE(cfg, None, SimpleNamespace())
+    assert slept  # waited
+    slept.clear()
+    cfg.fast_file.write_text("fast")
+    REAL_PACE(cfg, None, SimpleNamespace())
+    assert not slept
+
+
+def test_assignment_complete_alert_sent_once(tmp_path, monkeypatch):
+    from webwork_bot.assignment import solve_assignment
+    monkeypatch.setenv("WEBWORK_AUTO_SOLVE", "1")
+    monkeypatch.setenv("WEBWORK_ALLOW_SUBMIT", "1")
+    cfg = load_config(data_dir=tmp_path / "data", logs_dir=tmp_path / "logs")
+    db = DB(cfg.db_path)
+    detail = {"question_text": "q", "has_preview": True, "fields": [], "attempts_used": 1,
+              "score_pct": 100, "unlimited_attempts": True, "set_closed": False}
+    nav = SimpleNamespace(open_assignment=lambda url: [{"url": "u1", "name": "P1"}], read_problem=lambda u: detail)
+    msgs = []
+    notifier = SimpleNamespace(send=lambda k, m: msgs.append((k, m)))
+    a = {"url": "https://x/Set/", "name": "Set"}
+    solve_assignment(cfg, nav, db, None, notifier, a)
+    solve_assignment(cfg, nav, db, None, notifier, a)
+    assert [k for k, _ in msgs] == ["assignment_complete"]

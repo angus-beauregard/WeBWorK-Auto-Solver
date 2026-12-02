@@ -20,6 +20,13 @@ class Config:
     backoff_base: float
     caps: dict
     models: dict
+    window_minutes: int = 0
+    pacing_min: int = 0
+    pacing_max: int = 0
+
+    @property
+    def fast_file(self) -> Path:
+        return self.data_dir / "FAST"
 
     @property
     def stop_file(self) -> Path:
@@ -55,6 +62,9 @@ def load_config(path: str | Path | None = None, **overrides) -> Config:
         max_login_failures=int(d["login"]["max_failures"]),
         backoff_base=float(d["login"]["backoff_base_seconds"]),
         caps=d["caps"], models=d["models"],
+        window_minutes=int(d["schedule"].get("window_minutes", 0)),
+        pacing_min=int(d.get("pacing", {}).get("min_seconds", 0)),
+        pacing_max=int(d.get("pacing", {}).get("max_seconds", 0)),
     )
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     cfg.logs_dir.mkdir(parents=True, exist_ok=True)

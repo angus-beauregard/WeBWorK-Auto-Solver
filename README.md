@@ -39,3 +39,9 @@ Simulations use their own state and local logs.
 Use `./install.sh` to create the credential and optional Telegram files on a new
 installation, then `docker compose up -d --build` for the scheduled review cycle.
 Use `touch data/STOP` or `docker compose stop` to stop the cycle.
+
+## Schedule, pacing and commands
+- Daily check at a stable random minute in 05:00–06:00 (`schedule` in `config.yaml`; `poll_hours: 0` means no other polling).
+- Each graded submission waits a fixed random time (`pacing.min_seconds`–`max_seconds`) first.
+- Telegram: `/scan` run now (paced), `/fast` run now with no delays (same checks and attempt caps), `/status`, `/stop`, `/resume`.
+- Alerts: one message when an assignment reaches 100%, one per question that needs help. A new `SOLVER_REVISION` re-opens earlier help alerts after a deploy.

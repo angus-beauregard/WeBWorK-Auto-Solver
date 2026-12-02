@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import random
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -45,18 +46,24 @@ def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: 
     return summary
 
 
+def _daily_time(day: datetime, cfg: Config) -> datetime:
+    h, m = map(int, cfg.nightly_time.split(":"))
+    offset = random.Random(day.date().isoformat()).randrange(cfg.window_minutes) if cfg.window_minutes > 0 else 0
+    return day.replace(hour=h, minute=m, second=0, microsecond=0) + timedelta(minutes=offset)
+
+
 def next_run(now: datetime, cfg: Config) -> datetime:
-    """Earlier of: next nightly time, next poll tick (every poll_hours from midnight)."""
+    """Earlier of: next daily check (random-but-stable minute in the morning window) and the optional poll tick."""
     tz = ZoneInfo(cfg.timezone)
     now = now.astimezone(tz)
-    h, m = map(int, cfg.nightly_time.split(":"))
-    nightly = now.replace(hour=h, minute=m, second=0, microsecond=0)
-    if nightly <= now:
-        nightly += timedelta(days=1)
+    daily = _daily_time(now, cfg)
+    if daily <= now:
+        daily = _daily_time(now + timedelta(days=1), cfg)
+    if cfg.poll_hours <= 0:
+        return daily
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     k = int((now - midnight).total_seconds() // (cfg.poll_hours * 3600)) + 1
-    poll = midnight + timedelta(hours=k * cfg.poll_hours)
-    return min(nightly, poll)
+    return min(daily, midnight + timedelta(hours=k * cfg.poll_hours))
 
 
 def is_heartbeat_time(t: datetime, cfg: Config) -> bool:
@@ -68,13 +75,18 @@ def is_heartbeat_time(t: datetime, cfg: Config) -> bool:
 def daemon(cfg, nav, db, notifier, solver, sleep=time.sleep) -> None:
     tz = ZoneInfo(cfg.timezone)
     current = datetime.now(tz)
-    t = current if auto_enabled() else next_run(current, cfg)
+    t = next_run(current, cfg)
     while True:
         commands = notifier.poll_commands(db=db) if hasattr(notifier, "poll_commands") else []
         current = datetime.now(tz)
-        if is_stopped(cfg) or (current < t and not set(commands) & {"/scan", "/resume"}):
+        if is_stopped(cfg) or (current < t and not set(commands) & {"/scan", "/resume", "/fast"}):
             sleep(15)
             continue
+        fast = "/fast" in commands
+        if fast:
+            cfg.fast_file.write_text("fast\n")
+        if set(commands) & {"/scan", "/fast"}:
+            notifier.send("scan", "scan started" + (" (fast mode: no delays)" if fast else ""))
         try:
             result = run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
             log.info("cycle result: %s", result)
@@ -86,4 +98,8 @@ def daemon(cfg, nav, db, notifier, solver, sleep=time.sleep) -> None:
         except Exception as e:  # layout change etc.: pause + notify rather than retry endlessly
             notifier.send("help_needed", f"cycle error: {type(e).__name__}: {e}")
             cfg.stop_file.write_text("auto-paused after error; delete to resume\n")
+        finally:
+            cfg.fast_file.unlink(missing_ok=True)
+        if set(commands) & {"/scan", "/fast"}:
+            notifier.send("scan", "scan finished")
         t = next_run(datetime.now(tz), cfg)

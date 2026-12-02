@@ -5,12 +5,31 @@ import hashlib
 import json
 import logging
 import os
+import random
+import time
 
 from . import submit
 from .stop import is_stopped
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 2
+# Bump when solver behaviour changes so earlier "needs review" alerts do not block a retry after a deploy.
+SOLVER_REVISION = "2"
+_sleep = time.sleep
+
+
+def pace(cfg, db, notifier):
+    """Wait a realistic, per-question fixed time before a graded submission (skipped in fast mode)."""
+    low, high = sorted((cfg.pacing_min, cfg.pacing_max))
+    if high <= 0:
+        return
+    end = time.monotonic() + random.randint(low, high)
+    while time.monotonic() < end:
+        if cfg.fast_file.exists() or is_stopped(cfg):
+            return
+        _sleep(min(5, max(0.0, end - time.monotonic())))
+        if hasattr(notifier, "poll_commands"):
+            notifier.poll_commands(db=db)  # keep /stop and /fast responsive while waiting
 
 
 def auto_enabled():
@@ -48,7 +67,7 @@ def preview_accepted(preview, answers):
 
 def solve_automatically(cfg, nav, db, solver, notifier, assignment_url, question, detail):
     url, key = question["url"], question_key(detail)
-    notice_key = f"auto_notice:{url}:{key}"
+    notice_key = f"auto_notice:{SOLVER_REVISION}:{url}:{key}"
     if db.get_meta(notice_key):
         return "skipped"
 
@@ -89,6 +108,7 @@ def solve_automatically(cfg, nav, db, solver, notifier, assignment_url, question
             confirmed = False
         if not confirmed:
             return report("WeBWorK Preview did not confirm all the answer fields. No answer was submitted in this check.")
+        pace(cfg, db, notifier)
         if is_stopped(cfg):
             return "skipped"
         if not reserve(db, url, key, signature):

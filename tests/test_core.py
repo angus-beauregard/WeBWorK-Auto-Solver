@@ -55,5 +55,7 @@ def test_redaction():
 
 def test_next_run(cfg):
     tz = ZoneInfo(cfg.timezone)
-    assert next_run(datetime(2026, 12, 1, 21, 30, tzinfo=tz), cfg) == datetime(2026, 12, 1, 22, 0, tzinfo=tz)
-    assert next_run(datetime(2026, 12, 1, 9, 0, tzinfo=tz), cfg) == datetime(2026, 12, 1, 10, 0, tzinfo=tz)
+    first = next_run(datetime(2026, 12, 1, 9, 0, tzinfo=tz), cfg)
+    assert first.date().isoformat() == "2026-12-02" and first.hour == 5  # 05:00-05:59 window, no polling
+    assert next_run(datetime(2026, 12, 1, 9, 0, tzinfo=tz), cfg) == first  # stable per day
+    assert next_run(datetime(2026, 12, 2, 0, 5, tzinfo=tz), cfg).date().isoformat() == "2026-12-02"

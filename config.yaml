@@ -3,9 +3,13 @@ timezone: America/Montreal
 data_dir: data
 logs_dir: logs
 schedule:
-  nightly_time: "22:00"
-  poll_hours: 2
-  heartbeat_time: "22:00"
+  nightly_time: "05:00"     # daily check starts at a stable random minute in [nightly_time, +window_minutes)
+  window_minutes: 60
+  poll_hours: 0             # 0 = no extra polling; use /scan during the day
+  heartbeat_time: "05:00"
+pacing:                     # human-like delay before each graded submission (seconds, one value per question)
+  min_seconds: 120
+  max_seconds: 420
 login:
   max_failures: 3
   backoff_base_seconds: 60
