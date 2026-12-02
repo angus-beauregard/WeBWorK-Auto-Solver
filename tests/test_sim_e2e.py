@@ -1,5 +1,7 @@
+from types import SimpleNamespace
+
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from webwork_bot import auth
 from webwork_bot.db import DB
 from webwork_bot.navigation import Navigator
@@ -48,3 +50,34 @@ def test_bad_login_blocks(env):
         with pytest.raises(auth.LoginBackoff):
             nav.list_assignments()
         sess.close()
+
+
+def test_entry_serializes_expressions_and_choice_groups():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""<form id="problemMainForm">
+            <input type="hidden" name="AnSwEr0001" value="old">
+            <input name="MuLtIaNsWeR_AnSwEr0001_1">
+            <textarea name="AnSwEr0002"></textarea>
+            <input type="radio" name="AnSwEr0003" value="first" checked>
+            <input type="radio" name="AnSwEr0003" value='second "choice"'>
+            <input type="checkbox" name="AnSwEr0004" value="A" checked>
+            <input type="checkbox" name="AnSwEr0004" value="B">
+            <input type="checkbox" name="AnSwEr0004" value="C">
+            <select name="AnSwEr0005"><option>choose</option><option>diverges</option></select>
+        </form>""")
+        nav = Navigator(SimpleNamespace(page=page, cfg=SimpleNamespace(base_url=SIM_BASE)))
+        with pytest.raises(PlaywrightError, match="invalid answer option"):
+            nav.fill({"AnSwEr0001": "42", "AnSwEr0005": "absent"})
+        assert page.locator('[name="AnSwEr0001"]').input_value() == "old"
+        answers = {"AnSwEr0001": "ln(abs(x))+C", "MuLtIaNsWeR_AnSwEr0001_1": "[-1/9,1/9)",
+                   "AnSwEr0002": "sqrt(3)/4", "AnSwEr0003": 'second "choice"',
+                   "AnSwEr0004": ["B", "C"], "AnSwEr0005": "diverges"}
+        nav.fill(answers)
+        data = page.locator("form").evaluate("(form) => Array.from(new FormData(form))")
+        assert data == [[name, value] for name, answer in answers.items()
+                        for value in (answer if isinstance(answer, list) else [answer])]
+        nav.fill({"AnSwEr0004": []})
+        assert page.locator("input[type=checkbox]:checked").count() == 0
+        browser.close()

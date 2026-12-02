@@ -8,6 +8,7 @@ from .config import Config
 from .db import DB
 from .navigation import Navigator
 from .stop import is_stopped
+from .auto_solve import auto_enabled
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,8 @@ def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: 
                                "attempts_remaining": detail["attempts_remaining"], "score_pct": detail["score_pct"]},
                                ",".join(types))
         summary["problems"] += len(probs)
-        notifier.send("assignment_started", f"{a['name']}: {len(probs)} questions, due {a['due_raw'] or 'unknown'}")
+        if not auto_enabled():
+            notifier.send("assignment_started", f"{a['name']}: {len(probs)} questions, due {a['due_raw'] or 'unknown'}")
         db.mark_announced(a["url"])
         summary["new"].append(a["name"])
     from .solver import NoOpSolver
@@ -37,7 +39,7 @@ def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: 
         from .assignment import solve_assignment
         for a in [x for x in sets if x["status"] == "open"]:
             summary.setdefault("solved", {})[a["name"]] = solve_assignment(cfg, nav, db, solver, notifier, a)
-    if heartbeat:
+    if heartbeat and not auto_enabled():
         notifier.send("heartbeat", f"alive; {len(sets)} sets seen, {summary['problems']} new questions")
     db.set_meta("last_cycle", datetime.now().isoformat())
     return summary
@@ -65,24 +67,23 @@ def is_heartbeat_time(t: datetime, cfg: Config) -> bool:
 
 def daemon(cfg, nav, db, notifier, solver, sleep=time.sleep) -> None:
     tz = ZoneInfo(cfg.timezone)
-    while not is_stopped(cfg):
-        t = next_run(datetime.now(tz), cfg)
-        while not is_stopped(cfg):
-            left = (t - datetime.now(tz)).total_seconds()
-            if left <= 0:
-                break
-            if hasattr(notifier, "poll_commands"):
-                notifier.poll_commands()  # /stop, /resume, /status
-            sleep(min(left, 30))
-        if is_stopped(cfg):
-            break
+    current = datetime.now(tz)
+    t = current if auto_enabled() else next_run(current, cfg)
+    while True:
+        commands = notifier.poll_commands(db=db) if hasattr(notifier, "poll_commands") else []
+        current = datetime.now(tz)
+        if is_stopped(cfg) or (current < t and not set(commands) & {"/scan", "/resume"}):
+            sleep(15)
+            continue
         try:
-            run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
+            result = run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
+            log.info("cycle result: %s", result)
         except auth.LoginBlocked as e:
             notifier.send("help_needed", f"login blocked: {e}")
-            break
+            cfg.stop_file.write_text("auto-paused after login block\n")
         except auth.LoginBackoff as e:
             notifier.send("help_needed", f"login failed; backing off: {e}")
         except Exception as e:  # layout change etc.: pause + notify rather than retry endlessly
             notifier.send("help_needed", f"cycle error: {type(e).__name__}: {e}")
             cfg.stop_file.write_text("auto-paused after error; delete to resume\n")
+        t = next_run(datetime.now(tz), cfg)

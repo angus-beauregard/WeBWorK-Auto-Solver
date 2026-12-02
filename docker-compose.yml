@@ -1,6 +1,13 @@
 services:
   bot:
-    build: .
+    build:
+      context: .
+      args:
+        WEBWORK_BASE_IMAGE: "${WEBWORK_BASE_IMAGE:-mcr.microsoft.com/playwright/python:v1.65.2-noble}"
+        WEBWORK_PLAYWRIGHT_VERSION: "${WEBWORK_PLAYWRIGHT_VERSION:-1.65.2}"
+    user: "${WEBWORK_UID:-1000}:${WEBWORK_GID:-1000}"
+    init: true
+    shm_size: 256m
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
@@ -9,10 +16,10 @@ services:
     volumes:
       - ./data:/app/data
       - ./logs:/app/logs
-    secrets: [webwork_creds, telegram_token, telegram_chat_id, anthropic_key]
+    secrets: [webwork_creds, telegram_token, telegram_chat_id]
     environment:
-      # Submissions are OFF (dry-run) until you set this to "1" AND provide anthropic_key.
-      WEBWORK_ALLOW_SUBMIT: "0"
+      WEBWORK_ALLOW_SUBMIT: "${WEBWORK_ALLOW_SUBMIT:-0}"
+      WEBWORK_AUTO_SOLVE: "${WEBWORK_AUTO_SOLVE:-0}"
       TZ: America/Montreal
 secrets:
   webwork_creds:
@@ -21,5 +28,3 @@ secrets:
     file: ./secrets/telegram_token
   telegram_chat_id:
     file: ./secrets/telegram_chat_id
-  anthropic_key:
-    file: ./secrets/anthropic_key

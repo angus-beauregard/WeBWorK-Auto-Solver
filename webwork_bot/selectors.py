@@ -11,7 +11,7 @@ LOGIN_PASS = 'input[name="passwd"]'
 LOGIN_BTN = 'form#login_form input[type="submit"]'
 PREVIEW_BTN = 'input[name="previewAnswers"]'
 PROBLEM_FORM = "#problemMainForm"
-ANSWER_NAME_RE = re.compile(r"^(AnSwEr\d+|MuLtIaNsWeR\d+)", re.I)
+ANSWER_NAME_RE = re.compile(r"^(?:AnSwEr\d+|MuLtIaNsWeR(?:\d+|_AnSwEr\d+_\d+))$", re.I)
 
 DUE_RE = re.compile(r"(\d{1,2}/\d{1,2}/\d{4})\s+at\s+(\d{1,2}:\d{2}\s*[ap]m)", re.I)
 
@@ -131,33 +131,46 @@ def mathml_to_text(el) -> str:
         return f"({t[0]})/({t[1]})"
     if n == "msup" and len(t) == 2:
         return f"{t[0]}^({t[1]})"
-    if n == "msub" and len(t) == 2:
+    if n in ("msub", "munder") and len(t) == 2:
         return f"{t[0]}_({t[1]})"
-    if n == "msubsup" and len(t) == 3:
+    if n in ("msubsup", "munderover") and len(t) == 3:
         return f"{t[0]}_({t[1]})^({t[2]})"
     if n == "msqrt":
         return f"sqrt({''.join(t)})"
     if n == "mroot" and len(t) == 2:
         return f"root({t[1]}, {t[0]})"
+    if n == "mtr":
+        return " | ".join(x.strip() for x in t if x.strip())
+    if n == "mtable":
+        return "; ".join(x.strip() for x in t if x.strip())
     if n == "mo":
         return f" {''.join(t)} " if ''.join(t).strip() in "=+−-<>≤≥≠±" and ''.join(t).strip() else "".join(t)
     return "".join(t)
 
 
-def problem_text(body) -> str:
+def problem_content(body) -> tuple[str, list[str]]:
     import copy
     b = copy.copy(body)
+    for x in b.select(".mq-editable-field, .knowl-output, a.knowl"):
+        x.decompose()
+    expressions = []
     for c in b.select("mjx-container"):
         mm = c.select_one("math")
-        c.replace_with(" " + (mathml_to_text(mm).replace("−", "-") if mm else "") + " ")
+        value = mathml_to_text(mm).replace("−", "-").strip() if mm else ""
+        if value:
+            expressions.append(value)
+        c.replace_with(" " + value + " ")
     for x in b.select("script, style, svg, input, select, textarea"):
         x.decompose()
-    return re.sub(r"\s+", " ", b.get_text(" ", strip=True)).strip()
+    return re.sub(r"\s+", " ", b.get_text(" ", strip=True)).strip(), expressions
 
 
 def parse_problem(html: str) -> dict:
     s = soup(html)
     page = s.get_text(" ", strip=True)
+    summary = s.select_one("#score_summary") or s.select_one("#output_summary")
+    status = summary.get_text(" ", strip=True) if summary else ""
+    unlimited = bool(re.search(r"\bYou have unlimited attempts remaining\.", status, re.I))
     m = re.search(r"attempted this problem\s+(\d+)\s+time", page)
     used = int(m.group(1)) if m else 0
     m = re.search(r"(\d+)\s+attempts?\s+remaining", page)
@@ -172,6 +185,7 @@ def parse_problem(html: str) -> dict:
     score = int(m.group(1)) if m else 0
 
     body = s.select_one("#problem_body, .problem-content") or s
+    text, expressions = problem_content(body)
     fields: dict[str, dict] = {}
     for el in (s.select_one(PROBLEM_FORM) or s).select("input, select, textarea"):
         name = el.get("name", "")
@@ -181,6 +195,9 @@ def parse_problem(html: str) -> dict:
         f = fields.setdefault(name, {"name": name, "kind": "select" if kind == "select" else kind, "options": []})
         if kind in ("radio", "checkbox"):
             f["options"].append(el.get("value", ""))
+            label = el.find_parent("label")
+            if label is not None:
+                f.setdefault("option_labels", {})[el.get("value", "")] = problem_content(label)[0]
         elif kind == "select":
             f["options"] = [o.get("value", o.get_text(strip=True)) for o in el.select("option")]
         else:
@@ -198,7 +215,10 @@ def parse_problem(html: str) -> dict:
         f["type"] = t
     return {
         "attempts_used": used, "attempts_remaining": remaining, "score_pct": score,
-        "question_text": problem_text(body),
+        "unlimited_attempts": unlimited and remaining is None,
+        "question_text": text, "math": expressions,
+        "graph_sources": [el["src"] for el in body.select("img.image-view-elt[src]")
+                          if el.find_parent(class_="knowl-output") is None],
         "fields": list(fields.values()),
         "has_preview": s.select_one(PREVIEW_BTN) is not None,
         "set_closed": closed,

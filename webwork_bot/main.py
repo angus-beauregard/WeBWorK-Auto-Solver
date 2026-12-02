@@ -7,6 +7,7 @@ from . import auth
 from .config import load_config
 from .db import DB
 from .navigation import Navigator
+from .notify import ConsoleFileNotifier
 from .telegram import make_notifier
 from .redact import setup_logging
 from .scheduler import daemon, run_cycle
@@ -29,11 +30,14 @@ def main(argv=None) -> int:
     if a.simulate:
         from .sim.site import SIM_BASE
         ov["base_url"] = SIM_BASE
+        ov.setdefault("data_dir", "data/simulate")
+        ov["logs_dir"] = "logs/simulate"
     cfg = load_config(a.config, **ov)
     setup_logging(cfg.logs_dir)
     log = logging.getLogger("main")
     db = DB(cfg.db_path)
-    notifier, solver = make_notifier(cfg), make_solver(cfg, db)
+    notifier = ConsoleFileNotifier(cfg.logs_dir) if a.simulate else make_notifier(cfg)
+    solver = make_solver(cfg, db)
     with sync_playwright() as pw:
         handler = creds = None
         if a.simulate:

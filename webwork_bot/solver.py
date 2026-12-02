@@ -13,13 +13,7 @@ class NoOpSolver:
 
 
 def make_solver(cfg, db):
-    """Real model solver if secrets/anthropic_key exists, else NoOp."""
-    from .telegram import _secret
-    key = _secret("anthropic_key")
-    if not key:
-        return NoOpSolver()
-    import json
-    from .llm import AnthropicSolver
-    fmt = db.notes().get("summary", "")
-    fmt_s = "\n".join(f"{k}: {', '.join(v[:3])}" for k, v in json.loads(fmt).items()) if fmt else ""
-    return AnthropicSolver(key, cfg.models, fmt_s)
+    """The default solver runs locally and makes no model API calls."""
+    from .local_math import LocalMathSolver
+
+    return LocalMathSolver()

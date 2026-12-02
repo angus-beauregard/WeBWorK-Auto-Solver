@@ -3,3 +3,6 @@ pytest==9.2.0
 PyYAML==6.0.4
 beautifulsoup4==4.15.0
 lxml==6.2.1
+sympy==1.14.0
+truststore==0.10.5
+Pillow==12.3.0

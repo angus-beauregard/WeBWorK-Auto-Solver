@@ -11,6 +11,10 @@ CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY AUTOINCREMENT, questi
 CREATE TABLE IF NOT EXISTS spend(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, model TEXT, tokens INTEGER, usd REAL, assignment_url TEXT);
 CREATE TABLE IF NOT EXISTS format_notes(key TEXT PRIMARY KEY, note TEXT, updated TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS auto_attempts(
+  url TEXT NOT NULL, fingerprint TEXT NOT NULL, answers TEXT NOT NULL, status TEXT NOT NULL,
+  PRIMARY KEY(url, fingerprint, answers)
+);
 """
 
 

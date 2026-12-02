@@ -19,16 +19,24 @@ class TelegramNotifier:
     def _api(self, method: str, payload: dict) -> dict:
         return self.post(f"https://api.telegram.org/bot{self.token}/{method}", payload)
 
-    def send(self, kind: str, message: str) -> None:
+    def send(self, kind: str, message: str) -> bool:
         self.fb.send(kind, message)  # always keep a local log
         try:
-            self._api("sendMessage", {"chat_id": self.chat_id, "text": redact(f"[{kind}] {message}")[:4000]})
+            message = redact(f"[{kind}] {message}")
+            for start in range(0, len(message), 1900):
+                response = self._api("sendMessage", {"chat_id": self.chat_id, "text": message[start:start + 1900]})
+                if response.get("ok") is False:
+                    return False
+            return True
         except Exception as e:  # never leak token via exception text
             log.warning("telegram send failed: %s", redact(str(e)))
+            return False
 
-    def poll_commands(self) -> list[str]:
+    def poll_commands(self, db=None) -> list[str]:
         """Handle /stop, /resume, /status from the allowlisted chat only. Returns handled commands."""
         handled = []
+        if db is not None:
+            self.offset = int(db.get_meta("telegram_offset", self.offset))
         try:
             r = self._api("getUpdates", {"offset": self.offset, "timeout": 0})
         except Exception as e:
@@ -36,11 +44,14 @@ class TelegramNotifier:
             return handled
         for u in r.get("result", []):
             self.offset = u["update_id"] + 1
+            if db is not None:
+                db.set_meta("telegram_offset", self.offset)
             m = u.get("message") or {}
-            if (m.get("chat") or {}).get("id") != self.chat_id:
+            chat = m.get("chat") or {}
+            if chat.get("id") != self.chat_id or chat.get("type", "private") != "private":
                 continue  # allowlist
-            cmd = (m.get("text") or "").strip().split()[0:1]
-            cmd = cmd[0].split("@")[0].lower() if cmd else ""
+            parts = (m.get("text") or "").strip().split(maxsplit=1)
+            cmd = parts[0].split("@")[0].lower() if parts else ""
             if cmd == "/stop":
                 self.cfg.stop_file.write_text("stopped via telegram\n")
                 self.send("stopped", "STOP file written; all activity halted")
@@ -48,7 +59,10 @@ class TelegramNotifier:
                 self.cfg.stop_file.unlink(missing_ok=True)
                 self.send("resumed", "STOP file removed")
             elif cmd == "/status":
-                self.send("status", "stopped" if self.cfg.stop_file.exists() else "running")
+                from .stop import is_stopped
+                self.send("status", "paused" if is_stopped(self.cfg) else "running")
+            elif cmd == "/scan":
+                pass
             else:
                 continue
             handled.append(cmd)

@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!requirements.txt
+!config.yaml
+!webwork_bot/
+!webwork_bot/**
+**/__pycache__/
+**/*.pyc
