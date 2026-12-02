@@ -58,18 +58,30 @@ class BackoffState:
         self.cfg.login_state_file.write_text(json.dumps({"failures": 0, "next_allowed": 0}))
 
 
+def _skip_heavy(route) -> None:
+    """Images, fonts and media are never needed to read or fill a problem (graph images use ctx.request)."""
+    if route.request.resource_type in ("image", "media", "font"):
+        route.abort()
+    else:
+        route.fallback()
+
+
 class WebworkSession:
     """Owns a Playwright browser context. Reuses saved session cookies; re-logs in when expired."""
 
     def __init__(self, cfg: Config, pw, creds=None, route_handler=None, headless=True, clock=time.time):
         self.cfg, self.creds, self.backoff = cfg, creds, BackoffState(cfg, clock)
-        self.browser = pw.chromium.launch(headless=headless, args=["--no-sandbox"] if os.geteuid() == 0 else [])
+        args = ["--disable-gpu", "--disable-extensions", "--disable-background-networking", "--mute-audio"]
+        if os.geteuid() == 0:
+            args.append("--no-sandbox")
+        self.browser = pw.chromium.launch(headless=headless, args=args)
         kw = {}
         if cfg.session_file.exists():
             kw["storage_state"] = str(cfg.session_file)
         self.ctx = self.browser.new_context(**kw)
         if route_handler:
             self.ctx.route("**/*", route_handler)
+        self.ctx.route("**/*", _skip_heavy)  # registered last, so it runs first; the rest falls through
         self.page = self.ctx.new_page()
         self.page.set_default_timeout(30000)
 

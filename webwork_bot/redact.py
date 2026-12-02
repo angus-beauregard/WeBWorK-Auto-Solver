@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+from logging.handlers import RotatingFileHandler
 import re
 
 _secrets: set[str] = set()
@@ -32,7 +33,7 @@ def setup_logging(logs_dir, level=logging.INFO) -> None:
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     root = logging.getLogger()
     root.setLevel(level)
-    for h in (logging.StreamHandler(), logging.FileHandler(f"{logs_dir}/bot.log")):
+    for h in (logging.StreamHandler(), RotatingFileHandler(f"{logs_dir}/bot.log", maxBytes=500_000, backupCount=1)):
         h.setFormatter(fmt)
         h.addFilter(RedactFilter())
         root.addHandler(h)

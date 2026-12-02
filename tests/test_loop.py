@@ -86,3 +86,37 @@ def test_telegram_allowlist_and_stop(tmp_path):
     cfg.stop_file.unlink()
     t.post = lambda *a, **k: {"result": [{"update_id": 3, "message": {"chat": {"id": 666}, "text": "/stop"}}]}
     assert t.poll_commands() == [] and not cfg.stop_file.exists()
+
+
+def test_daemon_opens_browser_only_for_a_cycle(cfg, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from webwork_bot import scheduler
+    from webwork_bot.db import DB
+
+    class Stop(Exception):
+        pass
+
+    script = [[], ["/scan"], []]
+    timeouts, opened, sent = [], [], []
+
+    def poll(db=None, timeout=0):
+        timeouts.append(timeout)
+        if not script:
+            raise Stop
+        return script.pop(0)
+
+    @contextmanager
+    def open_nav():
+        opened.append(1)
+        yield object()
+
+    monkeypatch.setattr(scheduler, "run_cycle", lambda *a, **k: {"ok": True})
+    notifier = SimpleNamespace(poll_commands=poll, send=lambda k, m: sent.append(m))
+    try:
+        scheduler.daemon(cfg, open_nav, DB(cfg.db_path), notifier, None)
+    except Stop:
+        pass
+    assert opened == [1]                      # idle polls never opened a browser; /scan opened one
+    assert all(t > 0 for t in timeouts[:2])   # idle uses Telegram long-polling, not a busy loop
+    assert sent == ["scan started", "scan finished"]

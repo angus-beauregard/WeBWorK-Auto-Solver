@@ -32,13 +32,13 @@ class TelegramNotifier:
             log.warning("telegram send failed: %s", redact(str(e)))
             return False
 
-    def poll_commands(self, db=None) -> list[str]:
+    def poll_commands(self, db=None, timeout: int = 0) -> list[str]:
         """Handle /stop, /resume, /status, /scan, /fast from the allowlisted chat only. Returns handled commands."""
         handled = []
         if db is not None:
             self.offset = int(db.get_meta("telegram_offset", self.offset))
         try:
-            r = self._api("getUpdates", {"offset": self.offset, "timeout": 0})
+            r = self._api("getUpdates", {"offset": self.offset, "timeout": int(timeout)})
         except Exception as e:
             log.warning("telegram poll failed: %s", redact(str(e)))
             return handled
@@ -61,7 +61,9 @@ class TelegramNotifier:
             elif cmd == "/status":
                 from .stop import is_stopped
                 self.send("status", "paused" if is_stopped(self.cfg) else "running")
-            elif cmd in ("/scan", "/fast"):
+            elif cmd == "/fast":
+                self.cfg.fast_file.write_text("fast\n")  # picked up by a waiting or starting run
+            elif cmd == "/scan":
                 pass  # the daemon starts the run and acknowledges it
             else:
                 continue

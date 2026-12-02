@@ -19,7 +19,7 @@ and sends the full prompt and link when it needs help. Telegram commands include
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m playwright install chromium
-.venv/bin/python -m pytest -q
+.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q
 .venv/bin/python -m webwork_bot --simulate --once
 ```
 

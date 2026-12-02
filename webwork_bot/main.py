@@ -2,6 +2,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from contextlib import contextmanager
 from playwright.sync_api import sync_playwright
 from . import auth
 from .config import load_config
@@ -38,26 +39,33 @@ def main(argv=None) -> int:
     db = DB(cfg.db_path)
     notifier = ConsoleFileNotifier(cfg.logs_dir) if a.simulate else make_notifier(cfg)
     solver = make_solver(cfg, db)
-    with sync_playwright() as pw:
-        handler = creds = None
-        if a.simulate:
-            from .sim.site import FakeSite, SIM_USER, SIM_PASS
-            site = FakeSite()
-            handler, creds = site.handle, (SIM_USER, SIM_PASS)
-        if a.live_readonly:
+    creds = handler = None
+    if a.simulate:
+        from .sim.site import FakeSite, SIM_USER, SIM_PASS
+        site = FakeSite()
+        handler, creds = site.handle, (SIM_USER, SIM_PASS)
+
+    @contextmanager
+    def open_nav():
+        with sync_playwright() as pw:
+            sess = auth.WebworkSession(cfg, pw, creds=creds, route_handler=handler)
+            try:
+                yield Navigator(sess)
+            finally:
+                sess.close()
+
+    if a.live_readonly:
+        with sync_playwright() as pw:
             return live_readonly(cfg, pw)
-        sess = auth.WebworkSession(cfg, pw, creds=creds, route_handler=handler)
-        try:
-            nav = Navigator(sess)
+    if a.daemon:
+        daemon(cfg, open_nav, db, notifier, solver)  # browser is started per cycle, not kept idle
+    else:
+        with open_nav() as nav:
             if a.calibrate:
                 from .calibrate import calibrate
                 print(calibrate(nav, db, cfg.data_dir))
-            elif a.daemon:
-                daemon(cfg, nav, db, notifier, solver)
             else:
                 log.info("cycle result: %s", run_cycle(cfg, nav, db, notifier, solver, heartbeat=True))
-        finally:
-            sess.close()
     return 0
 
 

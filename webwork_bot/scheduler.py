@@ -72,23 +72,31 @@ def is_heartbeat_time(t: datetime, cfg: Config) -> bool:
     return (t.hour, t.minute) == (h, m)
 
 
-def daemon(cfg, nav, db, notifier, solver, sleep=time.sleep) -> None:
+def daemon(cfg, open_nav, db, notifier, solver, sleep=time.sleep) -> None:
+    """Idle cheaply (Telegram long-poll, no browser); open the browser only for a cycle.
+
+    `open_nav` is a factory returning a context manager that yields a Navigator."""
     tz = ZoneInfo(cfg.timezone)
-    current = datetime.now(tz)
-    t = next_run(current, cfg)
+    t = next_run(datetime.now(tz), cfg)
+    polls = hasattr(notifier, "poll_commands")
     while True:
-        commands = notifier.poll_commands(db=db) if hasattr(notifier, "poll_commands") else []
-        current = datetime.now(tz)
-        if is_stopped(cfg) or (current < t and not set(commands) & {"/scan", "/resume", "/fast"}):
-            sleep(15)
+        waiting = (t - datetime.now(tz)).total_seconds()
+        idle = waiting > 0 or is_stopped(cfg)
+        if polls:
+            commands = notifier.poll_commands(db=db, timeout=int(min(50, max(1, waiting))) if idle else 0)
+        else:
+            commands = []
+            if idle:
+                sleep(min(60, max(1, waiting)))
+        triggered = set(commands) & {"/scan", "/resume", "/fast"}
+        if is_stopped(cfg) or (datetime.now(tz) < t and not triggered):
             continue
-        fast = "/fast" in commands
-        if fast:
-            cfg.fast_file.write_text("fast\n")
-        if set(commands) & {"/scan", "/fast"}:
-            notifier.send("scan", "scan started" + (" (fast mode: no delays)" if fast else ""))
+        manual = bool(set(commands) & {"/scan", "/fast"})
+        if manual:
+            notifier.send("scan", "scan started" + (" (fast mode: no delays)" if cfg.fast_file.exists() else ""))
         try:
-            result = run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
+            with open_nav() as nav:
+                result = run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
             log.info("cycle result: %s", result)
         except auth.LoginBlocked as e:
             notifier.send("help_needed", f"login blocked: {e}")
@@ -100,6 +108,6 @@ def daemon(cfg, nav, db, notifier, solver, sleep=time.sleep) -> None:
             cfg.stop_file.write_text("auto-paused after error; delete to resume\n")
         finally:
             cfg.fast_file.unlink(missing_ok=True)
-        if set(commands) & {"/scan", "/fast"}:
+        if manual:
             notifier.send("scan", "scan finished")
         t = next_run(datetime.now(tz), cfg)
