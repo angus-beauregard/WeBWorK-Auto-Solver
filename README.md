@@ -5,24 +5,28 @@ locally with SymPy. It supports common calculus, algebra, trigonometry, and
 straight-line graph problems. Unrecognized prompts are flagged for manual review.
 Playwright drives Chromium, SQLite tracks progress, and Telegram is optional.
 
-## Try the offline demo
+## Install from a release
 
-![Offline calculus exercise showing the numeric and formula answers in the preview table](docs/images/offline-preview.png)
+Download **Source code (zip)** from the [latest GitHub release](https://github.com/angus-beauregard/WeBWorK-Auto-Solver/releases/latest),
+extract it, and open a terminal in the extracted folder. While the repository
+is private, downloads require a GitHub account with access.
 
-The bot filled a simulated calculus exercise and opened the answer preview.
-The preview leaves the attempt count at zero.
-
-Install Python 3.12 and run the following from a fresh clone. The demo uses
-bundled pages and requires no course credentials or model API key.
+Install Python 3.12, then run these commands from the extracted folder on macOS
+or Linux. The offline demo requires no course credentials or model API key.
 
 ```sh
-git clone https://github.com/angus-beauregard/WeBWorK-Auto-Solver.git
-cd WeBWorK-Auto-Solver
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m playwright install --only-shell chromium
 .venv/bin/python -m webwork_bot --simulate --once
 ```
+
+For a server with Docker Compose v2, use the [Docker setup](#run-on-a-host-with-docker-compose).
+
+![Offline calculus exercise showing the numeric and formula answers in the preview table](docs/images/offline-preview.png)
+
+The bot filled a simulated calculus exercise and opened the answer preview.
+The preview leaves the attempt count at zero.
 
 On Linux, use `playwright install --with-deps --only-shell chromium` if the host
 needs browser libraries. Install `requirements-dev.txt` and run
