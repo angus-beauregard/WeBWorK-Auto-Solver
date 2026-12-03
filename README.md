@@ -1,5 +1,7 @@
 # WeBWorK Auto-Solver
 
+![Calculus notebook beside a laptop displaying a teal graph](docs/images/readme-cover.png)
+
 A Python tool that reads WeBWorK assignments and generates candidate answers
 locally with SymPy. It supports common calculus, algebra, trigonometry, and
 straight-line graph problems. Unrecognized prompts are flagged for manual review.
