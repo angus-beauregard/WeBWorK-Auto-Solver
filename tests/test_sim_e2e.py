@@ -81,3 +81,21 @@ def test_entry_serializes_expressions_and_choice_groups():
         nav.fill({"AnSwEr0004": []})
         assert page.locator("input[type=checkbox]:checked").count() == 0
         browser.close()
+
+
+def test_login_rejects_cross_origin_form_before_filling_password(env):
+    def serve_login(route):
+        route.fulfill(content_type="text/html", body="""<form id="login_form"
+                method="post" action="https://other.invalid/">
+            <input name="user"><input type="password" name="passwd">
+            <input type="submit">
+        </form>""")
+
+    with sync_playwright() as pw:
+        sess = auth.WebworkSession(env, pw, creds=(SIM_USER, SIM_PASS), route_handler=serve_login)
+        try:
+            with pytest.raises(auth.LoginBlocked, match="configured course origin"):
+                sess.login()
+            assert sess.page.locator('input[name="passwd"]').input_value() == ""
+        finally:
+            sess.close()

@@ -2,6 +2,8 @@
 !Dockerfile
 !requirements.txt
 !config.yaml
+!fixtures/
+!fixtures/**
 !webwork_bot/
 !webwork_bot/**
 **/__pycache__/

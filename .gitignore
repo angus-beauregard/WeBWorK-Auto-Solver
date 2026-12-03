@@ -5,3 +5,9 @@ data/
 .venv/
 __pycache__/
 .env
+
+verify.log
+*.db-wal
+*.db-shm
+*.db-journal
+.pytest_cache/

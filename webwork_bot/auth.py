@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import time
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 from pathlib import Path
 from . import selectors as S
 from .config import Config
@@ -23,8 +25,8 @@ class LoginBackoff(Exception):
 
 def load_creds(path: str | None = None) -> tuple[str, str]:
     p = Path(path or os.environ.get("WEBWORK_CREDS_FILE", "/run/secrets/webwork_creds"))
-    lines = [l.strip() for l in p.read_text().splitlines() if l.strip()]
-    if len(lines) < 2:
+    lines = p.read_text().splitlines()
+    if len(lines) < 2 or not lines[0] or not lines[1]:
         raise ValueError("creds file must have username line then password line")
     register_secret(lines[1])
     return lines[0], lines[1]
@@ -66,6 +68,13 @@ def _skip_heavy(route) -> None:
         route.fallback()
 
 
+def https_origin(url: str) -> tuple[str, int]:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
+        raise LoginBlocked("login requires an HTTPS course origin")
+    return parsed.hostname, parsed.port or 443
+
+
 class WebworkSession:
     """Owns a Playwright browser context. Reuses saved session cookies; re-logs in when expired."""
 
@@ -90,8 +99,14 @@ class WebworkSession:
         self.browser.close()
 
     def _save_state(self) -> None:
-        self.ctx.storage_state(path=str(self.cfg.session_file))
-        os.chmod(self.cfg.session_file, 0o600)
+        with NamedTemporaryFile(dir=self.cfg.session_file.parent, mode="w", delete=False) as f:
+            temporary = Path(f.name)
+            try:
+                json.dump(self.ctx.storage_state(), f)
+                f.close()
+                temporary.replace(self.cfg.session_file)
+            finally:
+                temporary.unlink(missing_ok=True)
 
     def goto(self, url: str) -> str:
         """Navigate; transparently log in if redirected to / shown the login form."""
@@ -107,6 +122,7 @@ class WebworkSession:
 
     def login(self) -> None:
         self.backoff.check()
+        origin = https_origin(self.cfg.base_url)
         if self.creds is None:
             self.creds = load_creds()
         user, pw = self.creds
@@ -114,6 +130,20 @@ class WebworkSession:
         self.page.goto(self.cfg.base_url + "/")
         if not S.is_login_page(self.page.content()):
             return
+        form = self.page.locator(S.LOGIN_PASS).evaluate(
+            """(field, selector) => {
+                const form = field.form;
+                if (!form) return null;
+                const submit = document.querySelector(selector);
+                return {
+                    action: submit?.hasAttribute('formaction') ? submit.formAction : form.action,
+                    method: submit?.hasAttribute('formmethod') ? submit.formMethod : form.method
+                };
+            }""", S.LOGIN_BTN
+        )
+        if (https_origin(self.page.url) != origin or not form or form["method"] != "post"
+                or https_origin(form["action"]) != origin):
+            raise LoginBlocked("login form must POST to the configured course origin")
         self.page.fill(S.LOGIN_USER, user)
         self.page.fill(S.LOGIN_PASS, pw)
         self.page.click(S.LOGIN_BTN)

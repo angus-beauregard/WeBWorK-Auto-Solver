@@ -1,47 +1,76 @@
 # WeBWorK Auto-Solver
 
-The local SymPy solver recognizes algebra, trigonometry, limits, continuity,
-derivatives, integrals, sequences and series, separable differential equations,
-related rates, and optimization. It runs without a model API key. It can extract
-slopes and equations from supported straight-line graphs. Other graph problems
-and unrecognized prompts are left for manual review.
+A Python tool that reads WeBWorK assignments and generates candidate answers
+locally with SymPy. It supports common calculus, algebra, trigonometry, and
+straight-line graph problems. Unrecognized prompts are flagged for manual review.
+Playwright drives Chromium, SQLite tracks progress, and Telegram is optional.
 
-The default cycle reports candidates for review. To enable automatic submissions,
-set both `WEBWORK_AUTO_SOLVE=1` and `WEBWORK_ALLOW_SUBMIT=1`. The bot only
-submits complete candidates on open questions with explicitly unlimited attempts
-after WeBWorK Preview. It makes at most two distinct graded attempts per question
-and sends the full prompt and link when it needs help. Telegram commands include
-`/status`, `/scan`, `/stop`, and `/resume`.
+## Try the offline demo
 
-## Local setup
+Install Python 3.12 and run the following from a fresh clone. The demo uses
+bundled pages and requires no course credentials or model API key.
 
 ```sh
-python3 -m venv .venv
+git clone https://github.com/angus-beauregard/WeBWorK-Auto-Solver.git
+cd WeBWorK-Auto-Solver
+python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m playwright install chromium
-.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q
+.venv/bin/python -m playwright install --only-shell chromium
 .venv/bin/python -m webwork_bot --simulate --once
 ```
 
-With credentials in `secrets/webwork_creds`, run a live candidate review cycle.
+On Linux, use `playwright install --with-deps --only-shell chromium` if the host
+needs browser libraries. Install `requirements-dev.txt` and run
+`.venv/bin/python -m pytest -q` to verify the test suite.
+
+## Connect a course
+
+1. Set `base_url` in `config.yaml` to the HTTPS URL for a course you are
+   authorized to automate. Set the schedule and time zone there too.
+2. Run `./install.sh` as your regular user. It prompts for a username and
+   password, creates private local files, and records the host UID and GID for
+   Docker Compose.
+3. Verify login and navigation, then run a candidate review cycle.
 
 ```sh
-WEBWORK_CREDS_FILE=secrets/webwork_creds .venv/bin/python -m webwork_bot --once
+export WEBWORK_CREDS_FILE=secrets/webwork_creds
+.venv/bin/python -m webwork_bot --live-readonly
+.venv/bin/python -m webwork_bot --once
 ```
 
-Use `--live-readonly` for a navigation check that writes `verify.log`.
-Local notifications are written to `logs/notifications.log`. Set
-`secrets/telegram_token` and `secrets/telegram_chat_id` to also deliver them to Telegram.
-Simulations use their own state and local logs.
+Candidate and help notifications go to `logs/notifications.log`. The navigation
+check writes `verify.log`.
 
-## Run on CasaOS
+## Run on a host with Docker Compose
 
-Use `./install.sh` to create the credential and optional Telegram files on a new
-installation, then `docker compose up -d --build` for the scheduled review cycle.
-Use `touch data/STOP` or `docker compose stop` to stop the cycle.
+After setting the course URL and running `./install.sh`, start the scheduled
+service. Use Docker Compose v2 on a Linux host, including CasaOS, or Docker
+Desktop.
 
-## Schedule, pacing and commands
-- Daily check at a stable random minute in 05:00–06:00 (`schedule` in `config.yaml`; `poll_hours: 0` means no other polling).
-- Each graded submission waits a fixed random time (`pacing.min_seconds`–`max_seconds`) first.
-- Telegram: `/scan` run now (paced), `/fast` run now with no delays (same checks and attempt caps), `/status`, `/stop`, `/resume`.
-- Alerts: one message when an assignment reaches 100%, one per question that needs help. A new `SOLVER_REVISION` re-opens earlier help alerts after a deploy.
+```sh
+docker compose up -d --build
+docker compose logs --tail=50 bot
+```
+
+Rebuild after editing `config.yaml`. Keep the `data` directory on upgrades
+to preserve session, login backoff, and attempt history. Use
+`docker compose stop` to stop the service. A `data/STOP` file also pauses work.
+
+For Telegram, put your bot token and numeric chat ID in the corresponding
+files under `secrets/`, then recreate the container. Use a private chat because
+help notifications can include course prompts and links. Commands include
+`/status`, `/scan`, `/stop`, and `/resume`.
+
+## Review and submission
+
+Review mode is the default. Keep both `WEBWORK_AUTO_SOLVE` and
+`WEBWORK_ALLOW_SUBMIT` set to `0` for review. If your course permits automated
+grading attempts, setting both to `1` enables submission. In Compose, put
+those settings in `.env` and recreate the container. The bot requires a
+complete candidate, an open question with explicitly unlimited attempts, and
+a WeBWorK Preview before submission. It caps graded attempts at two per question.
+
+Treat `secrets/`, `data/`, `logs/`, and `verify.log` as private. They can
+contain credentials, reusable session cookies, or course content. Compose
+runs the service as a non-root user with a read-only root filesystem and
+publishes no ports.
