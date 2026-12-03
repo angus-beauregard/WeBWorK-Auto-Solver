@@ -81,7 +81,7 @@ class WebworkSession:
     def __init__(self, cfg: Config, pw, creds=None, route_handler=None, headless=True, clock=time.time):
         self.cfg, self.creds, self.backoff = cfg, creds, BackoffState(cfg, clock)
         args = ["--disable-gpu", "--disable-extensions", "--disable-background-networking", "--mute-audio"]
-        if os.geteuid() == 0:
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
             args.append("--no-sandbox")
         self.browser = pw.chromium.launch(headless=headless, args=args)
         kw = {}

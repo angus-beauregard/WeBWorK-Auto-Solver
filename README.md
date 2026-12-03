@@ -11,15 +11,20 @@ Download **Source code (zip)** from the [latest GitHub release](https://github.c
 extract it, and open a terminal in the extracted folder. While the repository
 is private, downloads require a GitHub account with access.
 
-Install Python 3.12, then run these commands from the extracted folder on macOS
-or Linux. The offline demo requires no course credentials or model API key.
+Install Python 3.12 or newer, then run one setup command from the extracted
+folder. It creates a local virtual environment and installs the Python packages
+and headless Chromium.
 
-```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m playwright install --only-shell chromium
-.venv/bin/python -m webwork_bot --simulate --once
-```
+| System | Setup command | Run the offline demo |
+| --- | --- | --- |
+| macOS or Linux | `python3 setup.py` | `.venv/bin/python -m webwork_bot --simulate --once` |
+| Windows PowerShell | `py -3 setup.py` | `.\.venv\Scripts\python.exe -m webwork_bot --simulate --once` |
+
+On a fresh Debian or Ubuntu host, use `python3 setup.py --with-system-deps` to
+also install Chromium's OS packages. The package manager may prompt for sudo.
+On Debian or Ubuntu, install the matching `python3-venv` package if Python
+reports that it cannot create the environment. The offline demo requires no
+course credentials or model API key.
 
 For a server with Docker Compose v2, use the [Docker setup](#run-on-a-host-with-docker-compose).
 
@@ -28,9 +33,8 @@ For a server with Docker Compose v2, use the [Docker setup](#run-on-a-host-with-
 The bot filled a simulated calculus exercise and opened the answer preview.
 The preview leaves the attempt count at zero.
 
-On Linux, use `playwright install --with-deps --only-shell chromium` if the host
-needs browser libraries. Install `requirements-dev.txt` and run
-`.venv/bin/python -m pytest -q` to verify the test suite.
+For development, install `requirements-dev.txt` and run `python -m pytest -q`
+with the virtual environment's Python.
 
 ## Connect a course
 

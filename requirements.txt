@@ -5,3 +5,4 @@ lxml==6.2.1
 sympy==1.14.0
 truststore==0.10.5
 Pillow==13.0.0
+tzdata==2026.2; platform_system == 'Windows'
