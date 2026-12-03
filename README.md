@@ -1,13 +1,16 @@
 # WeBWorK Auto-Solver
 
-![Calculus notebook beside a laptop displaying a teal graph](docs/images/readme-cover.png)
-
 A Python tool that reads WeBWorK assignments and generates candidate answers
 locally with SymPy. It supports common calculus, algebra, trigonometry, and
 straight-line graph problems. Unrecognized prompts are flagged for manual review.
 Playwright drives Chromium, SQLite tracks progress, and Telegram is optional.
 
 ## Try the offline demo
+
+![Offline calculus exercise showing the numeric and formula answers in the preview table](docs/images/offline-preview.png)
+
+The bot filled a simulated calculus exercise and opened the answer preview.
+The preview leaves the attempt count at zero.
 
 Install Python 3.12 and run the following from a fresh clone. The demo uses
 bundled pages and requires no course credentials or model API key.
