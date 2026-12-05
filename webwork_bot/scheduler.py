@@ -14,7 +14,7 @@ from .auto_solve import auto_enabled
 log = logging.getLogger(__name__)
 
 
-def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: bool = False) -> dict:
+def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: bool = False, handoff=None) -> dict:
     """One detection pass: login, list, diff, record question state. M1 never solves/submits."""
     if is_stopped(cfg):
         log.warning("STOP/LOGIN_BLOCKED present; cycle skipped")
@@ -39,7 +39,7 @@ def run_cycle(cfg: Config, nav: Navigator, db: DB, notifier, solver, heartbeat: 
     if solver is not None and not isinstance(solver, NoOpSolver):
         from .assignment import solve_assignment
         for a in [x for x in sets if x["status"] == "open"]:
-            summary.setdefault("solved", {})[a["name"]] = solve_assignment(cfg, nav, db, solver, notifier, a)
+            summary.setdefault("solved", {})[a["name"]] = solve_assignment(cfg, nav, db, solver, notifier, a, handoff=handoff)
     if heartbeat and not auto_enabled():
         notifier.send("heartbeat", f"alive; {len(sets)} sets seen, {summary['problems']} new questions")
     db.set_meta("last_cycle", datetime.now().isoformat())
@@ -72,7 +72,7 @@ def is_heartbeat_time(t: datetime, cfg: Config) -> bool:
     return (t.hour, t.minute) == (h, m)
 
 
-def daemon(cfg, open_nav, db, notifier, solver, sleep=time.sleep) -> None:
+def daemon(cfg, open_nav, db, notifier, solver, sleep=time.sleep, jobs=None, handoff=None) -> None:
     """Idle cheaply (Telegram long-poll, no browser); open the browser only for a cycle.
 
     `open_nav` is a factory returning a context manager that yields a Navigator."""
@@ -83,20 +83,28 @@ def daemon(cfg, open_nav, db, notifier, solver, sleep=time.sleep) -> None:
         waiting = (t - datetime.now(tz)).total_seconds()
         idle = waiting > 0 or is_stopped(cfg)
         if polls:
-            commands = notifier.poll_commands(db=db, timeout=int(min(50, max(1, waiting))) if idle else 0)
+            commands = notifier.poll_commands(db=db, timeout=int(min((5 if jobs else 50), max(1, waiting))) if idle else 0)
         else:
             commands = []
             if idle:
-                sleep(min(60, max(1, waiting)))
+                sleep(min((5 if jobs else 60), max(1, waiting)))
         triggered = set(commands) & {"/scan", "/resume", "/fast"}
-        if is_stopped(cfg) or (datetime.now(tz) < t and not triggered):
+        requested = jobs is not None and not is_stopped(cfg) and jobs.take()
+        if is_stopped(cfg):
+            if requested:
+                jobs.finish({"skipped": True})
+            continue
+        if datetime.now(tz) < t and not triggered and not requested:
             continue
         manual = bool(set(commands) & {"/scan", "/fast"})
         if manual:
             notifier.send("scan", "scan started" + (" (fast mode: no delays)" if cfg.fast_file.exists() else ""))
         try:
             with open_nav() as nav:
-                result = run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg))
+                result = run_cycle(cfg, nav, db, notifier, solver, heartbeat=is_heartbeat_time(t, cfg),
+                                   handoff=handoff if requested else None)
+            if requested:
+                jobs.finish(result)
             log.info("cycle result: %s", result)
         except auth.LoginBlocked as e:
             notifier.send("help_needed", f"login blocked: {e}")
@@ -107,6 +115,8 @@ def daemon(cfg, open_nav, db, notifier, solver, sleep=time.sleep) -> None:
             notifier.send("help_needed", f"cycle error: {type(e).__name__}: {e}")
             cfg.stop_file.write_text("auto-paused after error; delete to resume\n")
         finally:
+            if requested and jobs.status["state"] == "running":
+                jobs.finish()
             cfg.fast_file.unlink(missing_ok=True)
         if manual:
             notifier.send("scan", "scan finished")

@@ -1,4 +1,4 @@
-base_url: https://gauss.vaniercollege.qc.ca/webwork2/NYBpc
+base_url: https://school.example/webwork2/your-course
 timezone: America/Montreal
 data_dir: data
 logs_dir: logs

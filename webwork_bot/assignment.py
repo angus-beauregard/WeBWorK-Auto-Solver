@@ -22,7 +22,7 @@ def check_caps(cfg, db, assignment_spent: float, question_spent: float) -> None:
         raise CapReached("per-question cap")
 
 
-def solve_question(cfg, nav, db, solver, notifier, a_url: str, q: dict, spent: dict) -> str:
+def solve_question(cfg, nav, db, solver, notifier, a_url: str, q: dict, spent: dict, handoff=None) -> str:
     """Review candidates or run the bounded test loop on unlimited-attempt questions."""
     detail = nav.read_problem(q["url"])
     if detail["set_closed"] or detail["score_pct"] >= 100:
@@ -30,7 +30,8 @@ def solve_question(cfg, nav, db, solver, notifier, a_url: str, q: dict, spent: d
     if not detail["unlimited_attempts"] or is_stopped(cfg):
         return "skipped"
     if auto_enabled():
-        return solve_automatically(cfg, nav, db, solver, notifier, a_url, q, detail)
+        return solve_automatically(cfg, nav, db, solver, notifier, a_url, q, detail,
+                                   fallback=handoff.solve if handoff else None)
     qd = {**detail, "name": q["name"], "url": q["url"]}
     if getattr(solver, "review_only", False):
         result = solver.solve(qd)
@@ -76,11 +77,11 @@ def solve_question(cfg, nav, db, solver, notifier, a_url: str, q: dict, spent: d
     return "skipped"
 
 
-def solve_assignment(cfg, nav, db, solver, notifier, a: dict) -> dict:
+def solve_assignment(cfg, nav, db, solver, notifier, a: dict, handoff=None) -> dict:
     spent = {"usd": 0.0}
     out = {"done": 0, "skipped": 0, "cap": 0}
     for q in nav.open_assignment(a["url"]):
-        r = solve_question(cfg, nav, db, solver, notifier, a["url"], q, spent)
+        r = solve_question(cfg, nav, db, solver, notifier, a["url"], q, spent, handoff=handoff)
         out[r] += 1
         if r == "cap":
             break

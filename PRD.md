@@ -1,5 +1,7 @@
 # PRD: WeBWorK Auto-Solver
 
+> Historical planning notes. See the [student guide](docs/student-guide.md) for current behavior.
+
 ## 1. Overview
 A containerized bot on a Raspberry Pi 4 (CasaOS) that logs into WeBWorK daily, detects new open assignments, solves each question with an AI model, checks the result in the browser, retries when needed, and notifies you via Telegram when work is done or it needs help.
 

@@ -1,15 +1,19 @@
 from __future__ import annotations
 import argparse
+import hashlib
+import os
 import logging
 import sys
+from threading import Event, RLock
 from contextlib import contextmanager
+from dataclasses import replace
 from playwright.sync_api import sync_playwright
 from . import auth
 from .config import load_config
 from .db import DB
 from .navigation import Navigator
 from .notify import ConsoleFileNotifier
-from .telegram import make_notifier
+from .telegram import _secret, make_notifier
 from .redact import setup_logging
 from .scheduler import daemon, run_cycle
 from .solver import make_solver
@@ -45,20 +49,65 @@ def main(argv=None) -> int:
         site = FakeSite()
         handler, creds = site.handle, (SIM_USER, SIM_PASS)
 
+    browser_lock = RLock()
+
     @contextmanager
-    def open_nav():
-        with sync_playwright() as pw:
-            sess = auth.WebworkSession(cfg, pw, creds=creds, route_handler=handler)
+    def open_nav(course_cfg=cfg):
+        with browser_lock, sync_playwright() as pw:
+            sess = auth.WebworkSession(course_cfg, pw, creds=creds, route_handler=handler)
             try:
                 yield Navigator(sess)
             finally:
                 sess.close()
 
+    data_only = os.environ.get("WEBWORK_MCP_READ_ONLY") == "1"
+    if data_only and (not a.daemon or a.simulate or a.live_readonly or a.calibrate):
+        ap.error("WEBWORK_MCP_READ_ONLY requires the MCP daemon.")
     if a.live_readonly:
         with sync_playwright() as pw:
             return live_readonly(cfg, pw)
     if a.daemon:
-        daemon(cfg, open_nav, db, notifier, solver)  # browser is started per cycle, not kept idle
+        token = None if a.simulate else _secret("mcp_token")
+        if data_only and not token:
+            ap.error("WEBWORK_MCP_READ_ONLY requires an MCP token.")
+        if token:
+            from .auto_solve import auto_enabled
+            from .mcp_server import HomeworkJobs, start_server
+            from .mcp_data import CourseworkData, DataUnavailable
+            from .stop import is_stopped
+
+            jobs = None if data_only else HomeworkJobs(lambda: auto_enabled() and not is_stopped(cfg))
+            @contextmanager
+            def open_read_nav(course_url):
+                if not browser_lock.acquire(blocking=False):
+                    raise DataUnavailable("The Pi is already accessing WeBWorK. Try again after the current operation.")
+                try:
+                    course_cfg = cfg
+                    if course_url != cfg.base_url:
+                        course_key = hashlib.sha256(course_url.encode()).hexdigest()
+                        data_dir = cfg.data_dir / "courses" / course_key
+                        data_dir.mkdir(parents=True, exist_ok=True)
+                        course_cfg = replace(cfg, base_url=course_url, data_dir=data_dir)
+                    try:
+                        with open_nav(course_cfg) as nav:
+                            yield nav
+                    except (auth.LoginBlocked, auth.LoginBackoff) as error:
+                        raise DataUnavailable("WeBWorK did not grant access to this course or login is on cooldown.") from error
+                finally:
+                    browser_lock.release()
+
+            coursework = CourseworkData(open_read_nav, cfg.base_url, cfg.timezone, cfg.data_dir / "courses.json")
+            server = start_server(jobs, token, coursework)
+            try:
+                if data_only:
+                    Event().wait()
+                else:
+                    daemon(cfg, open_nav, db, notifier, solver, jobs=jobs, handoff=jobs)
+            finally:
+                server.shutdown()
+                server.server_close()
+        else:
+            daemon(cfg, open_nav, db, notifier, solver)
     else:
         with open_nav() as nav:
             if a.calibrate:

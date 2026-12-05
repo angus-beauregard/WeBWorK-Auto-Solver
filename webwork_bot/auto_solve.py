@@ -65,10 +65,10 @@ def preview_accepted(preview, answers):
             and not any(row.get("message") for row in preview))
 
 
-def solve_automatically(cfg, nav, db, solver, notifier, assignment_url, question, detail):
+def solve_automatically(cfg, nav, db, solver, notifier, assignment_url, question, detail, fallback=None):
     url, key = question["url"], question_key(detail)
     notice_key = f"auto_notice:{SOLVER_REVISION}:{url}:{key}"
-    if db.get_meta(notice_key):
+    if fallback is None and db.get_meta(notice_key):
         return "skipped"
 
     def report(reason):
@@ -79,17 +79,29 @@ def solve_automatically(cfg, nav, db, solver, notifier, assignment_url, question
             db.set_meta(notice_key, "1")
         return "skipped"
 
-    count = db.c.execute("SELECT COUNT(*) FROM auto_attempts WHERE url=? AND fingerprint=?", (url, key)).fetchone()[0]
+    attempts = db.c.execute("SELECT answers, status FROM auto_attempts WHERE url=? AND fingerprint=?",
+                            (url, key)).fetchall()
+    count = len(attempts)
     if count >= MAX_ATTEMPTS:
         return report(f"The solver did not reach full credit within {MAX_ATTEMPTS} submissions.")
     feedback = ""
     tried = set()
-    for angle in range(MAX_ATTEMPTS):
+    if fallback is not None:
+        if not detail["has_preview"] or any(row["status"] != "graded" for row in attempts):
+            return report("A Preview or a confirmed result for an earlier attempt is required.")
+        tried.update(row["answers"] for row in attempts)
+    for angle in range(MAX_ATTEMPTS + (fallback is not None)):
         if is_stopped(cfg):
             return "skipped"
-        result = solver.solve({**detail, "name": question["name"], "url": url}, angle=angle, feedback=feedback)
+        prompt = {**detail, "name": question["name"], "url": url}
+        if angle == MAX_ATTEMPTS:
+            result = fallback(prompt, feedback)
+        else:
+            result = solver.solve(prompt, angle=angle, feedback=feedback)
         answers = result.get("answers") if result else None
         if not answers or set(answers) != {field["name"] for field in detail["fields"]}:
+            if fallback is not None and angle < MAX_ATTEMPTS:
+                continue
             break
         try:
             preview = nav.preview(url, answers) if detail["has_preview"] else []
@@ -100,13 +112,18 @@ def solve_automatically(cfg, nav, db, solver, notifier, assignment_url, question
                 preview = nav.preview(url, answers)
             signature = json.dumps(answers, sort_keys=True)
             if signature in tried:
-                break
+                if fallback is None:
+                    break
+                continue
             tried.add(signature)
             confirmed = bool(detail["has_preview"]) and preview_accepted(preview, answers)
         except Exception as error:
             log.warning("Preview failed for %s (%s)", url, type(error).__name__)
             confirmed = False
         if not confirmed:
+            if fallback is not None and angle < MAX_ATTEMPTS:
+                feedback = "WeBWorK Preview rejected the local answer."
+                continue
             return report("WeBWorK Preview did not confirm all the answer fields. No answer was submitted in this check.")
         pace(cfg, db, notifier)
         if is_stopped(cfg):

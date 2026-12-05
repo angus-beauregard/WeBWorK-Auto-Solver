@@ -1,5 +1,7 @@
 # QUESTIONS.md
 
+> Historical planning notes. See the [student guide](docs/student-guide.md) for current behavior.
+
 ## Decided
 - Login: direct gauss login (no Omnivox SSO). Course URL in AGENT.md.
 - Live testing: 1-2 read-only logins in M1; nothing submitted.
